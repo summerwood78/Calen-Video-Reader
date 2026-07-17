@@ -1,0 +1,26 @@
+services:
+  video-reader:
+    build: .
+    image: calen-video-reader:local
+    ports:
+      - "8887:8887"
+    restart: unless-stopped
+    env_file:
+      - deploy/.env
+    volumes:
+      - video-reader-data:/data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8887/healthz', timeout=5).read()",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  video-reader-data:

@@ -1,0 +1,24 @@
+[Unit]
+Description=Calen Video Reader HTTPS tunnel (cloudflared)
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+User=pigeondust
+Group=pigeondust
+WorkingDirectory=/home/pigeondust/Calen-Video-Reader
+Environment=GATEWAY_URL=http://127.0.0.1:8887
+ExecStart=/home/pigeondust/Calen-Video-Reader/scripts/run-tunnel.sh
+Restart=on-failure
+RestartSec=5
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/pigeondust/Calen-Video-Reader /home/pigeondust/.cloudflared
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

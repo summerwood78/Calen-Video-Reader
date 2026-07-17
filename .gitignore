@@ -1,0 +1,23 @@
+# Secrets & connection
+VIDEO_READER_CONNECTION.txt
+deploy/.env
+deploy/tunnel.env
+*.pem
+*.key
+
+# Runtime / logs / reports
+.venv/
+__pycache__/
+*.pyc
+*.log
+deploy/*.log
+deploy/*e2e-report.txt
+deploy/cloudflared-quick.log
+deploy/gateway-state/
+data/
+.tmp/
+*.egg-info/
+.pytest_cache/
+
+# Local test artifacts
+tests/fixtures/generated/
