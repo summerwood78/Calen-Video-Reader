@@ -1,44 +1,59 @@
 # Calen Video Reader
 
-Dockerized remote MCP service (OAuth + streamable HTTP at `/mcp`) for video tooling.
+Dockerized remote MCP service (OAuth + streamable HTTP at `/mcp`) for YouTube caption + visual analysis.
 
-## Tools
+**Version:** `1.0.0-rc1` (rollback tag: `video-reader-v0.3.0-known-good`)
+
+## MCP tools (9)
 
 | Tool | Purpose |
 |------|---------|
-| `video_reader_test_image` | Smoke test: bundled PNG as MCP `ImageContent` |
-| `video_reader_probe_url` | YouTube metadata + thumbnail `ImageContent` (no video download) |
-| `video_reader_prepare_transcript` | Fetch/normalize YouTube captions into timestamped chunks (manual → auto) |
-| `video_reader_get_transcript_chunk` | Return one stored transcript chunk by `job_id` + `chunk_number` |
+| `video_reader_test_image` | Bundled PNG ImageContent smoke test |
+| `video_reader_probe_url` | Metadata + thumbnail ImageContent |
+| `video_reader_prepare_transcript` | YouTube captions → timestamped chunks |
+| `video_reader_get_transcript_chunk` | Fetch one transcript chunk |
+| `video_reader_prepare_frames` | ≤720p temp download + scene/interval/phrase frames |
+| `video_reader_get_frame_batch` | Batch of frames as ImageContent |
+| `video_reader_get_frames_near_timestamp` | On-demand frames around a timestamp |
+| `video_reader_get_job_status` | Job state / progress / storage |
+| `video_reader_cleanup_job` | Idempotent temp cleanup |
 
-### Limits (current milestones)
+## Recommended ChatGPT orchestration
 
-- YouTube only (`youtube.com` / `youtu.be`)
-- Max duration **20 minutes**
-- Rejects playlists, livestreams, private / age-restricted videos, other sites
-- Captions from YouTube only (manual preferred, automatic fallback) — **no Whisper / no OpenAI / no local LLM**
-- No full video download, frame extraction, or audio transcription yet
-- Transcript jobs expire (~2 hours) and are cleaned up from `/data/jobs`
+1. `video_reader_probe_url`
+2. `video_reader_prepare_transcript`
+3. `video_reader_get_transcript_chunk` for each chunk
+4. `video_reader_prepare_frames` (reuse `job_id` when possible)
+5. `video_reader_get_job_status` until frames ready (if processing)
+6. `video_reader_get_frame_batch` for each batch
+7. `video_reader_get_frames_near_timestamp` for visual gaps
+8. Retrieve Jeff’s current setup from **Calen MemPalace** before setup-specific advice
+9. Final report
+10. `video_reader_cleanup_job`
 
-## Quick start
+Do **not** hardcode Home Assistant / Proxmox inventory into Video Reader — fetch live context from MemPalace.
+
+## Limits
+
+- YouTube only, ≤20 minutes, public watch URLs
+- No Whisper / OpenAI / local LLM / permanent video storage
+- Temp jobs ~2h TTL; global temp storage limit ~2 GiB
+- One heavy download/frame job at a time
+
+## Rollback
 
 ```bash
 cd /home/pigeondust/Calen-Video-Reader
+git checkout video-reader-v0.3.0-known-good
 docker compose up -d --build
-curl -sS http://127.0.0.1:8887/healthz
-PYTHONPATH=app python3 -m unittest discover -s tests -v
+sudo systemctl restart calen-video-reader-tunnel.service
 ```
 
-Connection details: `VIDEO_READER_CONNECTION.txt` (updated by the tunnel script).
-
-## Tunnel
+## Dev
 
 ```bash
-sudo systemctl enable --now calen-video-reader-tunnel.service
+PYTHONPATH=app GATEWAY_PIN=dev python3 -m unittest discover -s tests -v
+docker compose up -d --build
 ```
 
-See `docs/CHATGPT_SETUP.md`.
-
-## Ports
-
-- Video Reader: **8887** (MemPalace uses **8765** / **8787**)
+See `docs/CHATGPT_SETUP.md` and `VIDEO_READER_CONNECTION.txt`.

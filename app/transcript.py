@@ -533,7 +533,13 @@ def prepare_transcript(url: str, language: str, jobs_root: Path) -> PrepareResul
     meta = {
         "job_id": job_id,
         "kind": "transcript",
+        "state": "transcript_ready",
+        "current_stage": "transcript_ready",
+        "completed_stages": ["transcript_ready"],
+        "transcript_available": True,
+        "transcript_chunk_count": len(chunks),
         "created_ts": time.time(),
+        "updated_ts": time.time(),
         "created_at": datetime.now(timezone.utc).isoformat(),
         "expires_ts": time.time() + JOB_TTL_SECONDS,
         "video_id": video_id,
@@ -574,11 +580,9 @@ def prepare_transcript(url: str, language: str, jobs_root: Path) -> PrepareResul
 
 
 def _job_dir(jobs_root: Path, job_id: str) -> Path:
-    job_id = (job_id or "").strip()
-    if not job_id or not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", job_id):
-        raise ProbeError("invalid_job_id", "Invalid job_id.")
-    path = jobs_root / f"tx-{job_id}"
-    return path
+    from jobs import resolve_job_dir
+
+    return resolve_job_dir(jobs_root, job_id, create=False)
 
 
 def get_transcript_chunk(job_id: str, chunk_number: int, jobs_root: Path) -> dict[str, Any]:

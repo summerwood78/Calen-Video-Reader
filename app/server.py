@@ -37,7 +37,7 @@ ASSETS_DIR = Path(os.environ.get("ASSETS_DIR", "/app/assets"))
 TEST_FRAME_PATH = ASSETS_DIR / "test-frame.png"
 MCP_PROTOCOL_VERSION = "2024-11-05"
 SERVER_NAME = "calen-video-reader"
-SERVER_VERSION = "0.3.0"
+SERVER_VERSION = "1.0.0-rc1"
 JOBS_DIR = STATE_DIR / "jobs"
 
 if not GATEWAY_PIN:
@@ -279,7 +279,109 @@ def _mcp_tools_list() -> list[dict[str, Any]]:
                 "required": ["job_id", "chunk_number"],
             },
         },
+        {
+            "name": "video_reader_prepare_frames",
+            "description": (
+                "Download a temporary ≤720p YouTube stream and extract scene/interval/"
+                "transcript-phrase frames. Returns a summary + batch plan (not all images). "
+                "May return state=processing for longer videos; poll video_reader_get_job_status."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string", "description": "Public YouTube watch URL."},
+                    "job_id": {
+                        "type": "string",
+                        "description": "Optional existing transcript job ID to attach frames to.",
+                    },
+                    "frame_mode": {
+                        "type": "string",
+                        "enum": ["smart", "interval", "combined"],
+                        "default": "combined",
+                        "description": "Frame-selection strategy.",
+                    },
+                },
+                "required": ["url"],
+            },
+        },
+        {
+            "name": "video_reader_get_frame_batch",
+            "description": "Return one batch of extracted frames as MCP ImageContent with timestamps/reasons.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "job_id": {"type": "string"},
+                    "batch_number": {"type": "integer", "minimum": 1},
+                },
+                "required": ["job_id", "batch_number"],
+            },
+        },
+        {
+            "name": "video_reader_get_frames_near_timestamp",
+            "description": (
+                "Extract additional on-demand frames around a timestamp (requires temporary source video)."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "job_id": {"type": "string"},
+                    "timestamp_seconds": {"type": "number", "minimum": 0},
+                    "window_seconds": {
+                        "type": "number",
+                        "minimum": 1,
+                        "maximum": 30,
+                        "default": 5,
+                    },
+                    "frame_count": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 10,
+                        "default": 5,
+                    },
+                },
+                "required": ["job_id", "timestamp_seconds"],
+            },
+        },
+        {
+            "name": "video_reader_get_job_status",
+            "description": "Return job state, progress, transcript/frame availability, storage, and errors.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"job_id": {"type": "string"}},
+                "required": ["job_id"],
+            },
+        },
+        {
+            "name": "video_reader_cleanup_job",
+            "description": "Delete all temporary files for a job (idempotent).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"job_id": {"type": "string"}},
+                "required": ["job_id"],
+            },
+        },
     ]
+
+
+def _tool_error(tool: str, exc: Exception) -> dict[str, Any]:
+    from probe import ProbeError
+
+    if isinstance(exc, ProbeError):
+        payload = {"ok": False, "error_code": exc.code, "error": exc.message, "tool": tool}
+        return {
+            "content": [
+                {
+                    "type": "text",
+                    "text": f"{tool} failed [{exc.code}]: {exc.message}\n\n"
+                    + json.dumps(payload, ensure_ascii=False, indent=2),
+                }
+            ],
+            "isError": True,
+        }
+    return {
+        "content": [{"type": "text", "text": f"{tool} unexpected error: {exc}"}],
+        "isError": True,
+    }
 
 
 def _mcp_tools_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -292,99 +394,216 @@ def _mcp_tools_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                     "type": "text",
                     "text": f"Calen Video Reader test frame captured at {ts} (320x180 PNG).",
                 },
-                {
-                    "type": "image",
-                    "mimeType": "image/png",
-                    "data": b64,
-                },
+                {"type": "image", "mimeType": "image/png", "data": b64},
             ],
             "isError": False,
         }
 
     if name == "video_reader_probe_url":
-        from probe import (
-            ProbeError,
-            probe_error_to_mcp_content,
-            probe_result_to_mcp_content,
-            probe_youtube_url,
-        )
+        from probe import probe_error_to_mcp_content, probe_result_to_mcp_content, probe_youtube_url
 
-        url = str(arguments.get("url") or "").strip()
         try:
-            result = probe_youtube_url(url, JOBS_DIR)
+            result = probe_youtube_url(str(arguments.get("url") or "").strip(), JOBS_DIR)
             return {"content": probe_result_to_mcp_content(result), "isError": False}
-        except ProbeError as exc:
-            return {"content": probe_error_to_mcp_content(exc), "isError": True}
         except Exception as exc:  # noqa: BLE001
-            return {
-                "content": [
-                    {
-                        "type": "text",
-                        "text": f"video_reader_probe_url unexpected error: {exc}",
-                    }
-                ],
-                "isError": True,
-            }
+            from probe import ProbeError
+
+            if isinstance(exc, ProbeError):
+                return {"content": probe_error_to_mcp_content(exc), "isError": True}
+            return _tool_error(name, exc)
 
     if name == "video_reader_prepare_transcript":
-        from probe import ProbeError
-        from transcript import (
-            prepare_result_to_mcp_content,
-            prepare_transcript,
-            transcript_error_to_mcp_content,
-        )
+        from transcript import prepare_result_to_mcp_content, prepare_transcript
 
-        url = str(arguments.get("url") or "").strip()
-        language = str(arguments.get("language") or "en").strip() or "en"
         try:
-            result = prepare_transcript(url, language, JOBS_DIR)
+            result = prepare_transcript(
+                str(arguments.get("url") or "").strip(),
+                str(arguments.get("language") or "en").strip() or "en",
+                JOBS_DIR,
+            )
             return {"content": prepare_result_to_mcp_content(result), "isError": False}
-        except ProbeError as exc:
-            return {
-                "content": transcript_error_to_mcp_content("video_reader_prepare_transcript", exc),
-                "isError": True,
-            }
         except Exception as exc:  # noqa: BLE001
-            return {
-                "content": [
-                    {
-                        "type": "text",
-                        "text": f"video_reader_prepare_transcript unexpected error: {exc}",
-                    }
-                ],
-                "isError": True,
-            }
+            return _tool_error(name, exc)
 
     if name == "video_reader_get_transcript_chunk":
-        from probe import ProbeError
-        from transcript import (
-            chunk_result_to_mcp_content,
-            get_transcript_chunk,
-            transcript_error_to_mcp_content,
-        )
+        from transcript import chunk_result_to_mcp_content, get_transcript_chunk
 
-        job_id = str(arguments.get("job_id") or "").strip()
-        chunk_number = arguments.get("chunk_number")
         try:
-            data = get_transcript_chunk(job_id, chunk_number, JOBS_DIR)
+            data = get_transcript_chunk(
+                str(arguments.get("job_id") or "").strip(),
+                arguments.get("chunk_number"),
+                JOBS_DIR,
+            )
             return {"content": chunk_result_to_mcp_content(data), "isError": False}
-        except ProbeError as exc:
-            return {
-                "content": transcript_error_to_mcp_content("video_reader_get_transcript_chunk", exc),
-                "isError": True,
-            }
         except Exception as exc:  # noqa: BLE001
+            return _tool_error(name, exc)
+
+    if name == "video_reader_prepare_frames":
+        return _prepare_frames_tool(arguments)
+
+    if name == "video_reader_get_frame_batch":
+        from frames import get_frame_batch_content
+
+        try:
+            content = get_frame_batch_content(
+                JOBS_DIR,
+                str(arguments.get("job_id") or "").strip(),
+                arguments.get("batch_number"),
+            )
+            return {"content": content, "isError": False}
+        except Exception as exc:  # noqa: BLE001
+            return _tool_error(name, exc)
+
+    if name == "video_reader_get_frames_near_timestamp":
+        from frames import get_frames_near_timestamp
+
+        try:
+            content = get_frames_near_timestamp(
+                JOBS_DIR,
+                str(arguments.get("job_id") or "").strip(),
+                float(arguments.get("timestamp_seconds") or 0),
+                float(arguments.get("window_seconds") or 5),
+                int(arguments.get("frame_count") or 5),
+            )
+            return {"content": content, "isError": False}
+        except Exception as exc:  # noqa: BLE001
+            return _tool_error(name, exc)
+
+    if name == "video_reader_get_job_status":
+        return _job_status_tool(arguments)
+
+    if name == "video_reader_cleanup_job":
+        from jobs import cleanup_job
+
+        try:
+            result = cleanup_job(JOBS_DIR, str(arguments.get("job_id") or "").strip())
             return {
                 "content": [
                     {
                         "type": "text",
-                        "text": f"video_reader_get_transcript_chunk unexpected error: {exc}",
+                        "text": json.dumps({"ok": True, **result}, indent=2),
                     }
                 ],
-                "isError": True,
+                "isError": False,
             }
+        except Exception as exc:  # noqa: BLE001
+            return _tool_error(name, exc)
 
     raise ValueError(f"unknown tool: {name}")
+
+
+def _prepare_frames_tool(arguments: dict[str, Any]) -> dict[str, Any]:
+    import secrets
+
+    from frames import prepare_frames_summary, run_frame_extraction
+    from jobs import (
+        assert_storage_available,
+        cleanup_expired_jobs,
+        release_heavy,
+        require_job,
+        save_meta,
+        touch_new_job,
+        try_acquire_heavy,
+    )
+    from transcript import _fetch_validated_info
+    from worker import enqueue_heavy
+
+    url = str(arguments.get("url") or "").strip()
+    job_id = str(arguments.get("job_id") or "").strip()
+    frame_mode = str(arguments.get("frame_mode") or "combined").strip() or "combined"
+    if frame_mode not in {"smart", "interval", "combined"}:
+        frame_mode = "combined"
+
+    try:
+        cleanup_expired_jobs(JOBS_DIR)
+        assert_storage_available(JOBS_DIR, estimated_add=150 * 1024 * 1024)
+        video_id, normalized, info = _fetch_validated_info(url)
+        title = str(info.get("title") or "").strip() or "(untitled)"
+        duration_seconds = int(info.get("duration") or 0)
+
+        if job_id:
+            job_dir, meta = require_job(JOBS_DIR, job_id)
+            meta.title = meta.title or title
+            meta.video_id = meta.video_id or video_id
+            meta.video_url = normalized
+            meta.duration_seconds = meta.duration_seconds or duration_seconds
+        else:
+            job_id = secrets.token_urlsafe(12)
+            job_dir, meta = touch_new_job(
+                JOBS_DIR,
+                job_id,
+                title=title,
+                video_id=video_id,
+                video_url=normalized,
+                duration_seconds=duration_seconds,
+                state="queued",
+            )
+
+        meta.frame_mode = frame_mode
+        meta.current_stage = "queued"
+        save_meta(job_dir, meta)
+
+        if not try_acquire_heavy(job_id):
+            from probe import ProbeError
+
+            raise ProbeError(
+                "heavy_job_busy",
+                "Another heavy download/frame job is running. Retry shortly or poll status.",
+            )
+
+        # Short videos: run synchronously for simpler ChatGPT orchestration / E2E.
+        if duration_seconds <= 120:
+            try:
+                meta = run_frame_extraction(JOBS_DIR, job_id)
+                if meta.transcript_available or (job_dir / "segments.json").exists():
+                    meta.state = "completed"
+                    meta.completed_stages = list(dict.fromkeys(meta.completed_stages + ["completed"]))
+                    save_meta(job_dir, meta)
+            finally:
+                release_heavy(job_id)
+            return {"content": prepare_frames_summary(meta), "isError": False}
+
+        meta.state = "processing"
+        meta.current_stage = "processing"
+        save_meta(job_dir, meta)
+
+        def work() -> None:
+            m = run_frame_extraction(JOBS_DIR, job_id)
+            if m.transcript_available or (job_dir / "segments.json").exists():
+                m.state = "completed"
+                m.completed_stages = list(dict.fromkeys(m.completed_stages + ["completed"]))
+                save_meta(job_dir, m)
+
+        enqueue_heavy(job_id, work)
+        # reload
+        from jobs import load_meta
+
+        meta = load_meta(job_dir)
+        return {"content": prepare_frames_summary(meta), "isError": False}
+    except Exception as exc:  # noqa: BLE001
+        release_heavy(job_id or None)
+        return _tool_error("video_reader_prepare_frames", exc)
+
+
+def _job_status_tool(arguments: dict[str, Any]) -> dict[str, Any]:
+    from jobs import jobs_root_byte_size, load_meta, require_job
+
+    try:
+        job_dir, meta = require_job(JOBS_DIR, str(arguments.get("job_id") or "").strip())
+        # Refresh transcript flags from files
+        if (job_dir / "segments.json").exists():
+            meta.transcript_available = True
+        if (job_dir / "frames.json").exists():
+            meta.frames_available = True
+        payload = meta.to_dict()
+        payload["storage_job_bytes"] = meta.bytes_used or __import__("jobs").dir_byte_size(job_dir)
+        payload["storage_root_bytes"] = jobs_root_byte_size(JOBS_DIR)
+        return {
+            "content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False, indent=2)}],
+            "isError": False,
+        }
+    except Exception as exc:  # noqa: BLE001
+        return _tool_error("video_reader_get_job_status", exc)
 
 
 def _mcp_dispatch(raw: bytes) -> tuple[int, bytes]:
@@ -595,7 +814,31 @@ class Handler(BaseHTTPRequestHandler):
         base = _public_base(self)
 
         if path in ("/healthz", "/health"):
-            self._send(200, b"ok\n", "text/plain; charset=utf-8")
+            from frames import ffmpeg_available
+            from jobs import heavy_status, jobs_root_byte_size, STORAGE_LIMIT_BYTES
+            from worker import get_worker_stats
+
+            yt = False
+            try:
+                import yt_dlp  # noqa: F401
+
+                yt = True
+            except Exception:
+                yt = False
+            payload = {
+                "status": "ok",
+                "version": SERVER_VERSION,
+                "ffmpeg": ffmpeg_available(),
+                "yt_dlp": yt,
+                "jobs_root_bytes": jobs_root_byte_size(JOBS_DIR),
+                "storage_limit_bytes": STORAGE_LIMIT_BYTES,
+                "heavy_job": heavy_status(),
+                "worker": get_worker_stats(),
+            }
+            body = (json.dumps(payload) + "\n").encode()
+            # Keep plaintext "ok" compatibility via query? Prefer JSON but also accept simple ok for docker health.
+            # Docker healthcheck uses urllib read — JSON still truthy. Update healthcheck to look for status.
+            self._send(200, body, "application/json; charset=utf-8")
             return
 
         # Path-aware + root OAuth Authorization Server metadata (RFC 8414).
@@ -906,11 +1149,15 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
+    from worker import start_background_services
+
     _load_clients()
     _load_test_frame_b64()
+    JOBS_DIR.mkdir(parents=True, exist_ok=True)
+    start_background_services()
     print(
         f"[video-reader] listening on {LISTEN_HOST}:{LISTEN_PORT} "
-        f"public={_public_base_url} clients={len(_clients)}",
+        f"public={_public_base_url} clients={len(_clients)} version={SERVER_VERSION}",
         flush=True,
     )
     httpd = ThreadingHTTPServer((LISTEN_HOST, LISTEN_PORT), Handler)
