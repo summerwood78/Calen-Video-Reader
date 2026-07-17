@@ -148,7 +148,7 @@ def select_timestamps(
     selected: list[tuple[float, str, str]] = []
 
     def add(ts: float, reason: str, method: str) -> None:
-        ts = max(0.0, min(duration - 0.05, ts))
+        ts = max(0.0, min(max(0.0, duration - 0.35), ts))
         selected.append((round(ts, 3), reason, method))
 
     # Interval safety frames
@@ -159,7 +159,7 @@ def select_timestamps(
         while t < duration:
             add(t, f"interval every ~{interval:.1f}s", "interval")
             t += interval
-        add(max(0.0, duration - 0.1), "end safety frame", "interval")
+        add(max(0.0, duration - 0.5), "end safety frame", "interval")
 
     # Scene-change candidates via ffmpeg are filled later; placeholder density
     if frame_mode in {"smart", "combined"}:
@@ -174,7 +174,7 @@ def select_timestamps(
             if PHRASE_RE.search(text):
                 start = float(seg.get("start") or 0.0)
                 add(start, f"transcript phrase: {text[:80]}", "transcript_phrase")
-                add(min(duration - 0.05, start + 1.0), f"phrase follow-up: {text[:60]}", "transcript_phrase")
+                add(min(max(0.0, duration - 0.35), start + 1.0), f"phrase follow-up: {text[:60]}", "transcript_phrase")
 
     # Always include start
     add(0.0, "start frame", "fallback")
@@ -312,34 +312,56 @@ def download_video_720p(url: str, dest: Path) -> Path:
 
 
 def extract_frame_at(video_path: Path, timestamp: float, out_path: Path) -> Path:
+    """Extract one frame; retries earlier timestamps when near EOF."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = out_path.with_suffix(".raw.png")
     final = out_path.with_suffix(".jpg")
-    cmd = [
-        "ffmpeg",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-ss",
-        f"{timestamp:.3f}",
-        "-i",
-        str(video_path),
-        "-frames:v",
-        "1",
-        "-y",
-        str(tmp),
-    ]
-    r = _run(cmd, timeout=60)
-    if r.returncode != 0 or not tmp.exists():
-        raise ProbeError("frame_extract_failed", f"FFmpeg failed at t={timestamp:.3f}: {(r.stderr or '')[-200:]}")
-    resize_frame(tmp, final)
-    try:
-        tmp.unlink()
-    except OSError:
-        pass
-    if not final.exists():
-        raise ProbeError("frame_extract_failed", f"Resized frame missing at t={timestamp:.3f}")
-    return final
+    # Metadata duration can slightly exceed the last decodable frame.
+    candidates = [max(0.0, float(timestamp))]
+    for delta in (0.25, 0.5, 1.0, 2.0):
+        earlier = max(0.0, float(timestamp) - delta)
+        if earlier not in candidates:
+            candidates.append(earlier)
+    if 0.0 not in candidates:
+        candidates.append(0.0)
+
+    last_err = ""
+    for ts in candidates:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        cmd = [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            f"{ts:.3f}",
+            "-i",
+            str(video_path),
+            "-frames:v",
+            "1",
+            "-y",
+            str(tmp),
+        ]
+        r = _run(cmd, timeout=60)
+        if r.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
+            resize_frame(tmp, final)
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            if final.exists():
+                return final
+            last_err = f"Resized frame missing at t={ts:.3f}"
+        else:
+            last_err = (r.stderr or "").strip()[-200:] or f"ffmpeg rc={r.returncode} at t={ts:.3f}"
+    raise ProbeError(
+        "frame_extract_failed",
+        f"FFmpeg failed near t={float(timestamp):.3f}: {last_err}",
+    )
 
 
 def load_transcript_segments(job_dir: Path) -> list[dict[str, Any]]:
@@ -437,7 +459,10 @@ def run_frame_extraction(jobs_root: Path, job_id: str) -> JobMeta:
         for i, (ts, reason, method) in enumerate(picks, start=1):
             raw_name = f"frame_{i:04d}"
             out = frames_dir / f"{raw_name}.jpg"
-            final = extract_frame_at(source, ts, out)
+            try:
+                final = extract_frame_at(source, ts, out)
+            except ProbeError:
+                continue
             ph = average_hash(final)
             # drop near-duplicates (hamming <= 5) unless transcript_phrase
             if method != "transcript_phrase":
@@ -466,7 +491,7 @@ def run_frame_extraction(jobs_root: Path, job_id: str) -> JobMeta:
 
         # Ensure minimum frames if over-deduped
         if len(records) < min(TARGET_MIN_FRAMES, max(1, int(duration // 10))):
-            for ts in [0.0, duration * 0.25, duration * 0.5, duration * 0.75, max(0, duration - 0.1)]:
+            for ts in [0.0, duration * 0.25, duration * 0.5, duration * 0.75, max(0.0, duration - 0.5)]:
                 if len(records) >= TARGET_MIN_FRAMES:
                     break
                 if any(abs(r.timestamp - ts) < 0.5 for r in records):
@@ -719,7 +744,7 @@ def get_frames_near_timestamp(
                 # try slight offset
                 kept_local = False
                 for delta in (0.35, -0.35, 0.7, -0.7):
-                    t2 = max(0.0, min(duration - 0.05, t + delta))
+                    t2 = max(0.0, min(max(0.0, duration - 0.35), t + delta))
                     final = extract_frame_at(source, t2, out)
                     ph = average_hash(final)
                     if all(hamming(ph, h) > 4 for h in hashes):
