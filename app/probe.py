@@ -323,6 +323,10 @@ def probe_youtube_url(url: str, jobs_root: Path) -> ProbeResult:
 
 
 def probe_result_to_mcp_content(result: ProbeResult) -> list[dict[str, Any]]:
+    visual_only_warning = (
+        "No transcript captions are available. Visual evidence can be analyzed, but spoken "
+        "dialogue and other audio content are not analyzed."
+    )
     summary = {
         "job_id": result.job_id,
         "video_url": result.video_url,
@@ -336,6 +340,21 @@ def probe_result_to_mcp_content(result: ProbeResult) -> list[dict[str, Any]]:
         "thumbnail_mime": result.thumbnail_mime,
         "notes": "Metadata + thumbnail only; no video download, frames, or transcription in this milestone.",
     }
+    if not result.captions_available:
+        summary.update(
+            {
+                "analysis_mode": "visual_only_available",
+                "spoken_dialogue_analyzed": False,
+                "recommended_next_step": {
+                    "tool": "video_reader_prepare_frames",
+                    "arguments": {
+                        "url": result.video_url,
+                        "frame_mode": "combined",
+                    },
+                },
+                "warning": visual_only_warning,
+            }
+        )
     text = (
         f"Probed YouTube video `{result.video_id}`\n"
         f"Title: {result.title}\n"
@@ -344,8 +363,9 @@ def probe_result_to_mcp_content(result: ProbeResult) -> list[dict[str, Any]]:
         f"Captions: {'yes' if result.captions_available else 'no'}"
         + (f" ({', '.join(result.caption_languages)})" if result.caption_languages else "")
         + f"\nJob ID: {result.job_id}\n"
-        f"URL: {result.video_url}\n\n"
-        f"{json.dumps(summary, ensure_ascii=False, indent=2)}"
+        + f"URL: {result.video_url}\n\n"
+        + (f"Warning: {visual_only_warning}\n\n" if not result.captions_available else "")
+        + f"{json.dumps(summary, ensure_ascii=False, indent=2)}"
     )
     return [
         {"type": "text", "text": text},

@@ -125,6 +125,10 @@ class EvidenceManifestTests(unittest.TestCase):
             self.assertIn("transcript", payload["missing"])
             self.assertFalse(payload["transcript"]["available"])
             self.assertTrue(payload["frames"]["available"])
+            self.assertEqual(payload["analysis_mode"], "visual_only")
+            self.assertFalse(payload["spoken_dialogue_analyzed"])
+            self.assertIn("audio content are not analyzed", payload["warning"])
+            self.assertIn("audio content are not analyzed", payload["instruction"])
 
     def test_missing_frames_partial(self):
         with tempfile.TemporaryDirectory() as tmp:

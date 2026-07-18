@@ -124,6 +124,24 @@ class JobIOTests(unittest.TestCase):
 
 
 class PrepareLanguagePickTests(unittest.TestCase):
+    def test_no_manual_or_automatic_captions(self):
+        from transcript import _pick_caption_track
+
+        with self.assertRaises(ProbeError) as ctx:
+            _pick_caption_track({"subtitles": {}, "automatic_captions": {}}, "en")
+        self.assertEqual(ctx.exception.code, "captions_unavailable")
+        self.assertEqual(
+            ctx.exception.message,
+            "No captions (manual or automatic) are available for this video.",
+        )
+
+    def test_caption_track_without_download_url(self):
+        from transcript import _prefer_format
+
+        with self.assertRaises(ProbeError) as ctx:
+            _prefer_format([{"ext": "vtt"}])
+        self.assertEqual(ctx.exception.code, "captions_unavailable")
+
     def test_prefer_manual_en(self):
         from transcript import _pick_caption_track
 

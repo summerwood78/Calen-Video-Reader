@@ -15,8 +15,8 @@ Use a short public captioned YouTube video such as
 `https://www.youtube.com/watch?v=jNQXAC9IVRw`.
 
 1. Probe the URL.
-2. Prepare transcript (en).
-3. Prepare frames with `frame_mode=combined`, reusing the transcript `job_id`.
+2. If captions are available, prepare transcript (en), then prepare frames with `frame_mode=combined` while reusing the transcript `job_id`.
+3. If captions are unavailable, skip transcript preparation and prepare frames with `frame_mode=combined` without a `job_id`.
 4. Poll job status until frames are ready (if needed).
 5. Call **`video_reader_get_evidence_manifest`** (`detail_level=compact`) and use the index to decide what to fetch.
 6. Call **`video_reader_get_evidence_timeline`** to align concise captions, representative frames, stable evidence IDs, and visual gaps.
@@ -32,3 +32,5 @@ Use a short public captioned YouTube video such as
 Prefer **evidence_manifest → selective chunk/batch retrieval** over downloading every chunk and every batch. Video Reader does not store Jeff’s Home Assistant / Proxmox topology. Always pull current setup from MemPalace before setup-specific recommendations.
 
 Use the manifest as the complete retrieval inventory and the timeline as the compact evidence-linked narrative. Neither returns images or full transcript bodies.
+
+For captionless videos, explicitly report that analysis is visual-only: spoken dialogue and other audio content were not analyzed.

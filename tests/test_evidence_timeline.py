@@ -151,6 +151,13 @@ class TimelineBehaviorTests(unittest.TestCase):
             self.assertIn("transcript", pf["missing"])
             self.assertTrue(pf["timeline"])
             self.assertTrue(all(entry["evidence_status"] == "visual_only" for entry in pf["timeline"]))
+            self.assertTrue(
+                any(entry["visual_evidence"] for entry in pf["timeline"])
+            )
+            self.assertEqual(pf["analysis_mode"], "visual_only")
+            self.assertFalse(pf["spoken_dialogue_analyzed"])
+            self.assertIn("audio content are not analyzed", pf["warning"])
+            self.assertEqual(pf["evidence_gaps"], [])
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

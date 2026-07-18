@@ -488,6 +488,41 @@ def _mcp_tools_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             )
             return {"content": prepare_result_to_mcp_content(result), "isError": False}
         except Exception as exc:  # noqa: BLE001
+            from probe import ProbeError
+
+            if isinstance(exc, ProbeError) and exc.code == "captions_unavailable":
+                url = str(arguments.get("url") or "").strip()
+                warning = (
+                    "No transcript captions are available. Visual evidence can be analyzed, but "
+                    "spoken dialogue and other audio content are not analyzed."
+                )
+                payload = {
+                    "ok": False,
+                    "error_code": exc.code,
+                    "error": exc.message,
+                    "tool": name,
+                    "recoverable": True,
+                    "visual_only_available": True,
+                    "spoken_dialogue_analyzed": False,
+                    "recommended_next_step": {
+                        "tool": "video_reader_prepare_frames",
+                        "arguments": {"url": url, "frame_mode": "combined"},
+                    },
+                    "warning": warning,
+                }
+                return {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": (
+                                f"{name} failed [{exc.code}]: {exc.message}\n\n"
+                                f"{warning}\n\n"
+                                + json.dumps(payload, ensure_ascii=False, indent=2)
+                            ),
+                        }
+                    ],
+                    "isError": True,
+                }
             return _tool_error(name, exc)
 
     if name == "video_reader_get_transcript_chunk":

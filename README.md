@@ -23,8 +23,8 @@ Dockerized remote MCP service (OAuth + streamable HTTP at `/mcp`) for YouTube ca
 ## Recommended ChatGPT orchestration
 
 1. `video_reader_probe_url`
-2. `video_reader_prepare_transcript`
-3. `video_reader_prepare_frames` (reuse `job_id` when possible)
+2. If captions are available: `video_reader_prepare_transcript`, then `video_reader_prepare_frames` reusing its `job_id`
+3. If captions are unavailable: skip transcript preparation and call `video_reader_prepare_frames` without `job_id` using `frame_mode=combined`
 4. Poll `video_reader_get_job_status` until frames ready (if processing)
 5. **`video_reader_get_evidence_manifest`** (`detail_level=compact`) — plan retrieval from the index
 6. **`video_reader_get_evidence_timeline`** — align concise captions with representative frames and identify gaps
@@ -36,6 +36,8 @@ Dockerized remote MCP service (OAuth + streamable HTTP at `/mcp`) for YouTube ca
 12. `video_reader_cleanup_job`
 
 Do **not** hardcode Home Assistant / Proxmox inventory into Video Reader — fetch live context from MemPalace.
+
+Captionless videos use visual-only analysis. Frames and scene changes can still be inspected, but spoken dialogue and other audio content are not analyzed.
 
 ## Build Week demo
 

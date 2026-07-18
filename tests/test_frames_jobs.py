@@ -3,12 +3,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "app"))
@@ -25,10 +27,12 @@ from frames import (  # noqa: E402
     _batch_frames,
     average_hash,
     hamming,
+    prepare_frames_summary,
     select_timestamps,
     FrameRecord,
 )
 from jobs import (  # noqa: E402
+    JobMeta,
     STORAGE_LIMIT_BYTES,
     assert_storage_available,
     cleanup_job,
@@ -40,7 +44,7 @@ from jobs import (  # noqa: E402
     validate_job_id,
 )
 from probe import ProbeError  # noqa: E402
-from server import _mcp_tools_list  # noqa: E402
+from server import _mcp_tools_call, _mcp_tools_list  # noqa: E402
 
 
 class SchemaTests(unittest.TestCase):
@@ -72,6 +76,63 @@ class SchemaTests(unittest.TestCase):
             set(tools["video_reader_get_frames_near_timestamp"]["inputSchema"]["required"]),
             {"job_id", "timestamp_seconds"},
         )
+
+    def test_all_tool_schemas_and_order_match_validated_baseline(self):
+        serialized = json.dumps(
+            _mcp_tools_list(), sort_keys=True, separators=(",", ":")
+        ).encode()
+        self.assertEqual(
+            hashlib.sha256(serialized).hexdigest(),
+            "09c455502bc4e2a9595550f3ee2bf0ff622a6fae013267902c610e7c08c16ba1",
+        )
+
+
+class CaptionlessRecoveryTests(unittest.TestCase):
+    def test_prepare_transcript_error_is_recoverable_without_changing_error_code(self):
+        url = "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+        with mock.patch(
+            "transcript.prepare_transcript",
+            side_effect=ProbeError(
+                "captions_unavailable",
+                "No captions (manual or automatic) are available for this video.",
+            ),
+        ):
+            result = _mcp_tools_call(
+                "video_reader_prepare_transcript", {"url": url, "language": "en"}
+            )
+        self.assertTrue(result["isError"])
+        text = result["content"][0]["text"]
+        payload = json.loads(text[text.rfind("\n{") + 1 :])
+        self.assertEqual(payload["error_code"], "captions_unavailable")
+        self.assertTrue(payload["recoverable"])
+        self.assertTrue(payload["visual_only_available"])
+        self.assertFalse(payload["spoken_dialogue_analyzed"])
+        self.assertEqual(
+            payload["recommended_next_step"],
+            {
+                "tool": "video_reader_prepare_frames",
+                "arguments": {"url": url, "frame_mode": "combined"},
+            },
+        )
+
+    def test_frames_only_summary_states_audio_limitation(self):
+        meta = JobMeta(
+            job_id="visualjob123",
+            title="Captionless demo",
+            video_id="jNQXAC9IVRw",
+            duration_seconds=19,
+            state="frames_ready",
+            frame_mode="combined",
+            frames_available=True,
+            frame_count=3,
+            frame_batch_count=1,
+        )
+        content = prepare_frames_summary(meta)
+        text = content[0]["text"]
+        payload = json.loads(text[text.rfind("\n{") + 1 :])
+        self.assertEqual(payload["analysis_mode"], "visual_only")
+        self.assertFalse(payload["spoken_dialogue_analyzed"])
+        self.assertIn("audio content are not analyzed", payload["warning"])
 
 
 class JobIdTests(unittest.TestCase):

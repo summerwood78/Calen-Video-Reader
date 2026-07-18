@@ -358,8 +358,13 @@ def build_evidence_timeline(
         missing.append("frames")
     caption_entries = supported + partial + unsupported
     ratio = round((supported + (0.5 * partial)) / caption_entries, 3) if caption_entries else None
+    visual_only = bool(frames and not segments)
+    visual_only_warning = (
+        "No transcript captions are available. Visual evidence can be analyzed, but spoken "
+        "dialogue and other audio content are not analyzed."
+    )
 
-    return {
+    payload = {
         "ok": True,
         "tool": "video_reader_get_evidence_timeline",
         "schema_version": "1",
@@ -390,6 +395,19 @@ def build_evidence_timeline(
             "batches, and request on-demand frames only for relevant reported gaps."
         ),
     }
+    if visual_only:
+        payload.update(
+            {
+                "analysis_mode": "visual_only",
+                "spoken_dialogue_analyzed": False,
+                "warning": visual_only_warning,
+                "instruction": (
+                    visual_only_warning
+                    + " Use this visual-only timeline to retrieve only relevant frame batches."
+                ),
+            }
+        )
+    return payload
 
 
 def get_evidence_timeline(

@@ -569,6 +569,11 @@ def run_frame_extraction(jobs_root: Path, job_id: str) -> JobMeta:
 def prepare_frames_summary(meta: JobMeta) -> list[dict[str, Any]]:
     selected = meta.extras.get("selected_timestamps") or []
     batches = meta.extras.get("frame_batches") or []
+    transcript_available = bool(meta.transcript_available or meta.transcript_chunk_count)
+    visual_only_warning = (
+        "No transcript captions are available. Visual evidence can be analyzed, but spoken "
+        "dialogue and other audio content are not analyzed."
+    )
     summary = {
         "job_id": meta.job_id,
         "title": meta.title,
@@ -593,12 +598,21 @@ def prepare_frames_summary(meta: JobMeta) -> list[dict[str, Any]]:
         "expires_at": meta.to_dict().get("expires_at"),
         "notes": "Call video_reader_get_frame_batch for ImageContent. Poll video_reader_get_job_status if state=processing.",
     }
+    if not transcript_available:
+        summary.update(
+            {
+                "analysis_mode": "visual_only",
+                "spoken_dialogue_analyzed": False,
+                "warning": visual_only_warning,
+            }
+        )
     text = (
         f"Frame preparation for job `{meta.job_id}` — state={meta.state}\n"
         f"Title: {meta.title}\n"
         f"Frames: {meta.frame_count} in {meta.frame_batch_count} batches "
         f"(duplicates removed: {meta.duplicates_removed})\n\n"
-        f"{json.dumps(summary, ensure_ascii=False, indent=2)}"
+        + (f"Warning: {visual_only_warning}\n\n" if not transcript_available else "")
+        + f"{json.dumps(summary, ensure_ascii=False, indent=2)}"
     )
     return [{"type": "text", "text": text}]
 

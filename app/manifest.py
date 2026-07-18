@@ -335,12 +335,18 @@ def get_evidence_manifest(
 
     storage_bytes = meta.bytes_used or dir_byte_size(job_dir)
     expires_at = meta.to_dict().get("expires_at") or ""
+    visual_only_warning = (
+        "No transcript captions are available. Visual evidence can be analyzed, but spoken "
+        "dialogue and other audio content are not analyzed."
+    )
 
     instruction = (
         "Retrieve only the transcript chunks and frame batches you need for the question. "
         "Do not fetch every chunk/batch unless required. Prefer key-moment batches first; "
         "avoid loading full transcript bodies or all images when an index is enough."
     )
+    if frames_available and not transcript_available:
+        instruction = visual_only_warning + " Retrieve only the frame batches needed for the question."
 
     payload: dict[str, Any] = {
         "ok": True,
@@ -405,6 +411,14 @@ def get_evidence_manifest(
         "missing": missing,
         "instruction": instruction,
     }
+    if frames_available and not transcript_available:
+        payload.update(
+            {
+                "analysis_mode": "visual_only",
+                "spoken_dialogue_analyzed": False,
+                "warning": visual_only_warning,
+            }
+        )
 
     if full:
         payload["index_metadata"] = {

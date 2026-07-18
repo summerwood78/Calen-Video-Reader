@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import tempfile
 import unittest
@@ -95,6 +96,21 @@ class ProbeContentTests(unittest.TestCase):
         types = [c["type"] for c in content]
         self.assertEqual(types, ["text", "image"])
         self.assertEqual(content[1]["mimeType"], "image/jpeg")
+        text = content[0]["text"]
+        payload = json.loads(text[text.rfind("\n{") + 1 :])
+        self.assertEqual(payload["analysis_mode"], "visual_only_available")
+        self.assertFalse(payload["spoken_dialogue_analyzed"])
+        self.assertEqual(
+            payload["recommended_next_step"],
+            {
+                "tool": "video_reader_prepare_frames",
+                "arguments": {
+                    "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+                    "frame_mode": "combined",
+                },
+            },
+        )
+        self.assertIn("audio content are not analyzed", payload["warning"])
 
 
 class ProbeYoutubeIntegrationTests(unittest.TestCase):
