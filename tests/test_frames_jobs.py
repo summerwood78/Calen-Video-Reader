@@ -57,6 +57,7 @@ class SchemaTests(unittest.TestCase):
             "video_reader_get_job_status",
             "video_reader_cleanup_job",
             "video_reader_get_evidence_manifest",
+            "video_reader_get_evidence_timeline",
         ]
         self.assertEqual(names, expected)
 

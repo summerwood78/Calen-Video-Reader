@@ -32,6 +32,8 @@ EXPECTED_TOOLS = {
     "video_reader_get_frames_near_timestamp",
     "video_reader_get_job_status",
     "video_reader_cleanup_job",
+    "video_reader_get_evidence_manifest",
+    "video_reader_get_evidence_timeline",
 }
 
 CTX = ssl.create_default_context()
@@ -339,7 +341,7 @@ def main() -> int:
         lst = mcp_call(base, access, req_id, "tools/list")
         req_id += 1
         names = {t.get("name") for t in (lst.get("result") or {}).get("tools", [])}
-        ok = EXPECTED_TOOLS <= names and len(names) == 9
+        ok = EXPECTED_TOOLS <= names and len(names) == 11
         record("tools_list_9", ok, f"count={len(names)} tools={sorted(names)}")
         metrics["tools"] = sorted(names)
     except Exception as exc:
@@ -599,7 +601,47 @@ def main() -> int:
     except Exception as exc:
         record("tool_get_frame_batch", False, str(exc))
 
-    # 8) get_frames_near_timestamp
+    # 8) evidence timeline — bounded JSON/text only
+    try:
+        if not frame_job_id:
+            raise RuntimeError("no frame job_id")
+        t0 = time.perf_counter()
+        call = tools_call(
+            base,
+            access,
+            req_id,
+            "video_reader_get_evidence_timeline",
+            {"job_id": frame_job_id, "max_entries": 8},
+        )
+        req_id += 1
+        res = call.get("result") or {}
+        content = res.get("content") or []
+        summary = extract_json_blob(content_text(res)) or {}
+        timeline = summary.get("timeline") or []
+        gaps = summary.get("evidence_gaps") or []
+        blob = content_text(res)
+        ok = (
+            (not res.get("isError"))
+            and summary.get("tool") == "video_reader_get_evidence_timeline"
+            and len(timeline) <= 8
+            and len(gaps) <= 8
+            and all(len(entry.get("visual_evidence") or []) <= 2 for entry in timeline)
+            and all(item.get("type") == "text" for item in content)
+            and '"filename"' not in blob
+            and '"phash"' not in blob
+            and '"mimeType"' not in blob
+        )
+        record(
+            "tool_get_evidence_timeline",
+            ok,
+            f"entries={len(timeline)} gaps={len(gaps)} text_only=yes dt={time.perf_counter()-t0:.2f}s",
+        )
+        metrics["timeline_entries"] = len(timeline)
+        metrics["timeline_gaps"] = len(gaps)
+    except Exception as exc:
+        record("tool_get_evidence_timeline", False, str(exc))
+
+    # 9) get_frames_near_timestamp
     try:
         if not frame_job_id:
             raise RuntimeError("no frame job_id")
@@ -636,7 +678,7 @@ def main() -> int:
     except Exception as exc:
         record("tool_get_frames_near_timestamp", False, str(exc))
 
-    # 9) cleanup_job (+ idempotent second call)
+    # 10) cleanup_job (+ idempotent second call)
     try:
         if not frame_job_id:
             raise RuntimeError("no frame job_id")

@@ -37,7 +37,7 @@ jobs:
           GATEWAY_PIN: ci
           STATE_DIR: /tmp/cvr-ci
         run: |
-          python -c "from server import _mcp_tools_list; t=_mcp_tools_list(); assert len(t)==10; assert t[-1]['name']=='video_reader_get_evidence_manifest'; print('SCHEMA_OK', len(t))"
+          python -c "from server import _mcp_tools_list; t=_mcp_tools_list(); assert len(t)==11; assert t[-1]['name']=='video_reader_get_evidence_timeline'; print('SCHEMA_OK', len(t))"
 
       - name: Docker image build (no compose up)
         run: docker build -t calen-video-reader:ci .

@@ -381,6 +381,50 @@ def _mcp_tools_list() -> list[dict[str, Any]]:
                 "required": ["job_id"],
             },
         },
+        {
+            "name": "video_reader_get_evidence_timeline",
+            "description": (
+                "Build a compact evidence-linked timeline from an existing job. Joins concise "
+                "caption excerpts with representative frame timestamps, selection reasons, stable "
+                "evidence IDs, and detected visual-evidence gaps. Reads local job artifacts only; "
+                "returns no images and performs no media extraction."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "job_id": {
+                        "type": "string",
+                        "description": "Existing transcript, frame, or combined job ID.",
+                    },
+                    "max_entries": {
+                        "type": "integer",
+                        "minimum": 4,
+                        "maximum": 24,
+                        "default": 12,
+                        "description": "Maximum number of chronological timeline entries.",
+                    },
+                    "caption_chars_per_entry": {
+                        "type": "integer",
+                        "minimum": 80,
+                        "maximum": 320,
+                        "default": 180,
+                        "description": "Maximum caption excerpt length per timeline entry.",
+                    },
+                    "gap_threshold_seconds": {
+                        "type": "number",
+                        "minimum": 3,
+                        "maximum": 60,
+                        "default": 15,
+                        "description": (
+                            "Maximum distance between a caption moment and supporting frame before "
+                            "reporting a visual-evidence gap."
+                        ),
+                    },
+                },
+                "required": ["job_id"],
+                "additionalProperties": False,
+            },
+        },
     ]
 
 
@@ -523,6 +567,21 @@ def _mcp_tools_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             return {"content": content, "isError": False}
         except Exception as exc:  # noqa: BLE001
             return _tool_error("video_reader_get_evidence_manifest", exc)
+
+    if name == "video_reader_get_evidence_timeline":
+        from timeline import get_evidence_timeline
+
+        try:
+            content = get_evidence_timeline(
+                JOBS_DIR,
+                str(arguments.get("job_id") or "").strip(),
+                arguments.get("max_entries", 12),
+                arguments.get("caption_chars_per_entry", 180),
+                arguments.get("gap_threshold_seconds", 15),
+            )
+            return {"content": content, "isError": False}
+        except Exception as exc:  # noqa: BLE001
+            return _tool_error("video_reader_get_evidence_timeline", exc)
 
     raise ValueError(f"unknown tool: {name}")
 

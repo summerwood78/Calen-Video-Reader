@@ -15,6 +15,7 @@ COPY app/jobs.py /app/jobs.py
 COPY app/frames.py /app/frames.py
 COPY app/worker.py /app/worker.py
 COPY app/manifest.py /app/manifest.py
+COPY app/timeline.py /app/timeline.py
 COPY assets/test-frame.png /app/assets/test-frame.png
 
 ENV GATEWAY_LISTEN_HOST=0.0.0.0

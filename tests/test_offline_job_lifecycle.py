@@ -22,6 +22,7 @@ os.environ.setdefault("STATE_DIR", "/tmp/calen-video-reader-test-state")
 from frames import BATCH_SIZE, FrameRecord, _batch_frames, select_timestamps  # noqa: E402
 from jobs import cleanup_job, require_job  # noqa: E402
 from manifest import get_evidence_manifest  # noqa: E402
+from timeline import get_evidence_timeline  # noqa: E402
 
 
 class OfflineJobLifecycleTests(unittest.TestCase):
@@ -37,6 +38,11 @@ class OfflineJobLifecycleTests(unittest.TestCase):
             self.assertEqual(content[0]["type"], "text")
             self.assertIn(JOB_ID, content[0]["text"])
             self.assertNotIn("PLACEHOLDER_FULL_TRANSCRIPT_BODY", content[0]["text"])
+            timeline = get_evidence_timeline(root, JOB_ID)
+            self.assertEqual(timeline[0]["type"], "text")
+            self.assertIn(JOB_ID, timeline[0]["text"])
+            self.assertNotIn('"filename"', timeline[0]["text"])
+            self.assertNotIn('"phash"', timeline[0]["text"])
             r1 = cleanup_job(root, JOB_ID)
             self.assertFalse(r1["already_absent"])
             self.assertFalse(dest.exists())

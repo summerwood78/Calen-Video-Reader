@@ -4,7 +4,7 @@ Dockerized remote MCP service (OAuth + streamable HTTP at `/mcp`) for YouTube ca
 
 **Version:** `1.0.0-rc1` (rollback tag: `video-reader-v0.3.0-known-good`)
 
-## MCP tools (10)
+## MCP tools (11)
 
 | Tool | Purpose |
 |------|---------|
@@ -18,6 +18,7 @@ Dockerized remote MCP service (OAuth + streamable HTTP at `/mcp`) for YouTube ca
 | `video_reader_get_job_status` | Job state / progress / storage |
 | `video_reader_cleanup_job` | Idempotent temp cleanup |
 | `video_reader_get_evidence_manifest` | Compact/full evidence index (no images / no full transcript text) |
+| `video_reader_get_evidence_timeline` | Compact caption+frame timeline with evidence IDs and gap recommendations |
 
 ## Recommended ChatGPT orchestration
 
@@ -26,12 +27,13 @@ Dockerized remote MCP service (OAuth + streamable HTTP at `/mcp`) for YouTube ca
 3. `video_reader_prepare_frames` (reuse `job_id` when possible)
 4. Poll `video_reader_get_job_status` until frames ready (if processing)
 5. **`video_reader_get_evidence_manifest`** (`detail_level=compact`) — plan retrieval from the index
-6. `video_reader_get_transcript_chunk` only for needed chunk ranges
-7. `video_reader_get_frame_batch` only for needed / key-moment batches
-8. `video_reader_get_frames_near_timestamp` for visual gaps
-9. Retrieve Jeff’s current setup from **Calen MemPalace** before setup-specific advice
-10. Final report (keep short analyses under ~1000 words)
-11. `video_reader_cleanup_job`
+6. **`video_reader_get_evidence_timeline`** — align concise captions with representative frames and identify gaps
+7. `video_reader_get_transcript_chunk` only for cited chunk ranges
+8. `video_reader_get_frame_batch` only for cited / key-moment batches
+9. `video_reader_get_frames_near_timestamp` only for relevant timeline gaps
+10. Retrieve Jeff’s current setup from **Calen MemPalace** before setup-specific advice
+11. Final report (keep short analyses under ~1000 words)
+12. `video_reader_cleanup_job`
 
 Do **not** hardcode Home Assistant / Proxmox inventory into Video Reader — fetch live context from MemPalace.
 
@@ -39,9 +41,11 @@ Do **not** hardcode Home Assistant / Proxmox inventory into Video Reader — fet
 
 Branch `build-week-codex-submission` adds the tenth tool so agents can inspect a job’s evidence map before pulling heavy content. Use a short public captioned YouTube video, prepare transcript + frames, call `video_reader_get_evidence_manifest`, then retrieve only the chunks/batches required for a concise answer.
 
+The appended eleventh tool, `video_reader_get_evidence_timeline`, is the first post-`pre-codex-build-week-base` Codex-owned feature. The manifest remains the complete lightweight inventory; the timeline deterministically joins bounded caption excerpts to at most two representative frames per entry, emits stable evidence IDs, and recommends on-demand extraction for at most eight visual gaps. It returns text/JSON only and does not alter jobs or retrieve media.
+
 ### Short-analysis prompt (under 1000 words)
 
-> Probe and prepare transcript + frames for this YouTube URL. Call `video_reader_get_evidence_manifest` (compact). Using only the index, fetch at most the transcript chunks and frame batches needed. Summarize what the video shows and any actionable setup notes in under 1000 words. Query Calen MemPalace before claiming anything about my lab. Cleanup the job when done.
+> Probe and prepare transcript + frames for this YouTube URL. Call `video_reader_get_evidence_manifest` (compact), then `video_reader_get_evidence_timeline`. Fetch only evidence cited by the timeline and investigate only relevant reported gaps. Summarize what the video shows and any actionable setup notes in under 1000 words. Query Calen MemPalace before claiming anything about my lab. Cleanup the job when done.
 
 ## Limits
 
