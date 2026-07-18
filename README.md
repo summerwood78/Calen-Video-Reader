@@ -39,6 +39,12 @@ Do **not** hardcode Home Assistant / Proxmox inventory into Video Reader — fet
 
 Captionless videos use visual-only analysis. Frames and scene changes can still be inspected, but spoken dialogue and other audio content are not analyzed.
 
+## OAuth persistence
+
+OAuth client registrations remain in `/data/oauth-clients.json`. Access and refresh token records are stored separately in `/data/oauth-tokens.json` so authorized connectors survive normal container recreation. The token file contains SHA-256 hashes only—never raw bearer or refresh tokens—and is atomically written with mode `0600`.
+
+Access tokens last one day by default. A rotating refresh token is issued only when the client requests `offline_access` and is registered for the `refresh_token` grant. Refresh use preserves the original client, scope, and resource; the prior refresh token is revoked and cannot be replayed. Authorization codes remain short-lived and memory-only, so an OAuth exchange interrupted by a restart must be retried.
+
 ## Build Week demo
 
 Branch `build-week-codex-submission` adds the tenth tool so agents can inspect a job’s evidence map before pulling heavy content. Use a short public captioned YouTube video, prepare transcript + frames, call `video_reader_get_evidence_manifest`, then retrieve only the chunks/batches required for a concise answer.

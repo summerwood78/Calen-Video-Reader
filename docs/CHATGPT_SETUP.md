@@ -9,6 +9,12 @@ Live URL + PIN: `VIDEO_READER_CONNECTION.txt`.
 3. Auth: OAuth → Gateway PIN from connection file.
 4. Refresh tools after deploy so all **eleven** tools appear (including `video_reader_get_evidence_manifest` and `video_reader_get_evidence_timeline`).
 
+## OAuth across restarts
+
+ChatGPT normally requests `openid offline_access mcp`. Video Reader persists hashed access/refresh token records in `/data/oauth-tokens.json`, allowing an existing authorization to survive container recreation and allowing expired access to renew through a rotating refresh token. Raw tokens are never stored. Client registrations continue to use the unchanged `/data/oauth-clients.json` format.
+
+After the persistence feature is deployed, complete OAuth once to establish persistent token records. A restart during the short authorization-code exchange may require retrying that exchange, but a completed connector authorization should not require deleting or recreating the app after routine restarts.
+
 ## Full end-to-end test prompt (recommended)
 
 Use a short public captioned YouTube video such as  

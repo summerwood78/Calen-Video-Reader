@@ -14,6 +14,7 @@ import hashlib
 import hmac
 import json
 import os
+import copy
 import secrets
 import threading
 import time
@@ -33,6 +34,9 @@ GATEWAY_PIN = os.environ.get("GATEWAY_PIN", "").strip()
 TOKEN_TTL_SECONDS = int(os.environ.get("GATEWAY_TOKEN_TTL", "86400"))
 STATE_DIR = Path(os.environ.get("STATE_DIR", "/data"))
 CLIENTS_FILE = STATE_DIR / "oauth-clients.json"
+TOKEN_STORE_FILE = Path(
+    os.environ.get("OAUTH_TOKEN_STORE_FILE", str(STATE_DIR / "oauth-tokens.json"))
+)
 ASSETS_DIR = Path(os.environ.get("ASSETS_DIR", "/app/assets"))
 TEST_FRAME_PATH = ASSETS_DIR / "test-frame.png"
 MCP_PROTOCOL_VERSION = "2024-11-05"
@@ -50,6 +54,7 @@ _clients: dict[str, dict[str, Any]] = {}
 _auth_codes: dict[str, dict[str, Any]] = {}
 _access_tokens: dict[str, dict[str, Any]] = {}
 _refresh_tokens: dict[str, dict[str, Any]] = {}
+_token_store_healthy = True
 _cimd_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 _public_base_url = PUBLIC_BASE_URL_ENV
 
@@ -85,8 +90,135 @@ def _load_clients() -> None:
 def _save_clients() -> None:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     tmp = CLIENTS_FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(_clients, indent=2, sort_keys=True), encoding="utf-8")
-    tmp.replace(CLIENTS_FILE)
+    try:
+        with tmp.open("w", encoding="utf-8") as handle:
+            os.fchmod(handle.fileno(), 0o600)
+            json.dump(_clients, handle, indent=2, sort_keys=True)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, CLIENTS_FILE)
+        os.chmod(CLIENTS_FILE, 0o600)
+        _fsync_directory(CLIENTS_FILE.parent)
+    except Exception:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def _fsync_directory(path: Path) -> None:
+    """Best-effort directory fsync after an atomic state-file replacement."""
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _normalize_scope(scope: str) -> str:
+    return " ".join(dict.fromkeys(str(scope or "mcp").split())) or "mcp"
+
+
+def _valid_token_record(record: Any) -> bool:
+    if not isinstance(record, dict):
+        return False
+    required = {"client_id", "scope", "resource", "issued_at", "expires_at", "revoked"}
+    if not required <= set(record):
+        return False
+    try:
+        return (
+            bool(str(record["client_id"]))
+            and isinstance(record["scope"], str)
+            and isinstance(record["resource"], str)
+            and float(record["issued_at"]) >= 0
+            and float(record["expires_at"]) > 0
+            and isinstance(record["revoked"], bool)
+        )
+    except (TypeError, ValueError):
+        return False
+
+
+def _valid_token_hash(value: Any) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) == 64
+        and all(char in "0123456789abcdef" for char in value)
+    )
+
+
+def _load_tokens() -> bool:
+    """Load hashed persistent tokens. Malformed storage fails closed without overwrite."""
+    global _token_store_healthy
+    with _lock:
+        _access_tokens.clear()
+        _refresh_tokens.clear()
+        if not TOKEN_STORE_FILE.exists():
+            _token_store_healthy = True
+            return True
+        try:
+            data = json.loads(TOKEN_STORE_FILE.read_text(encoding="utf-8"))
+            if not isinstance(data, dict) or data.get("version") != 1:
+                raise ValueError("invalid token store")
+            access = data.get("access_tokens")
+            refresh = data.get("refresh_tokens")
+            if not isinstance(access, dict) or not isinstance(refresh, dict):
+                raise ValueError("invalid token collections")
+            if any(
+                not _valid_token_hash(key)
+                or not _valid_token_record(record)
+                for collection in (access, refresh)
+                for key, record in collection.items()
+            ):
+                raise ValueError("invalid token record")
+            _access_tokens.update(access)
+            _refresh_tokens.update(refresh)
+            _token_store_healthy = True
+            return True
+        except Exception:
+            _access_tokens.clear()
+            _refresh_tokens.clear()
+            _token_store_healthy = False
+            print("[video-reader] persistent OAuth token store is invalid; tokens disabled", flush=True)
+            return False
+
+
+def _save_tokens_locked() -> None:
+    """Persist hashed token records. Caller must hold _lock."""
+    if not _token_store_healthy:
+        raise RuntimeError("persistent token store unavailable")
+    TOKEN_STORE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = TOKEN_STORE_FILE.with_suffix(TOKEN_STORE_FILE.suffix + ".tmp")
+    payload = {
+        "version": 1,
+        "access_tokens": _access_tokens,
+        "refresh_tokens": _refresh_tokens,
+    }
+    try:
+        with tmp.open("w", encoding="utf-8") as handle:
+            os.fchmod(handle.fileno(), 0o600)
+            json.dump(payload, handle, indent=2, sort_keys=True)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, TOKEN_STORE_FILE)
+        os.chmod(TOKEN_STORE_FILE, 0o600)
+        _fsync_directory(TOKEN_STORE_FILE.parent)
+    except Exception:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
 
 
 def _public_base(handler: "Handler | None" = None) -> str:
@@ -130,10 +262,20 @@ def _pkce_challenge(verifier: str, method: str) -> str:
 def _cleanup_expired() -> None:
     now = _now()
     with _lock:
-        for store in (_auth_codes, _access_tokens, _refresh_tokens):
-            dead = [k for k, v in store.items() if v.get("exp", 0) <= now]
-            for k in dead:
-                store.pop(k, None)
+        dead_codes = [k for k, v in _auth_codes.items() if v.get("exp", 0) <= now]
+        for key in dead_codes:
+            _auth_codes.pop(key, None)
+        changed = False
+        for store in (_access_tokens, _refresh_tokens):
+            dead = [k for k, v in store.items() if float(v.get("expires_at", 0)) <= now]
+            for key in dead:
+                store.pop(key, None)
+                changed = True
+        if changed and _token_store_healthy:
+            try:
+                _save_tokens_locked()
+            except Exception:
+                print("[video-reader] persistent OAuth token cleanup could not be saved", flush=True)
 
 
 def _oauth_metadata(base: str) -> dict[str, Any]:
@@ -860,6 +1002,45 @@ def _resolve_client(client_id: str) -> dict[str, Any] | None:
     return None
 
 
+def _create_token_pair_locked(
+    client_id: str,
+    scope: str,
+    resource: str,
+    *,
+    issue_refresh: bool,
+) -> dict[str, Any]:
+    """Create raw response tokens while retaining only their hashes. Caller holds _lock."""
+    now = _now()
+    normalized_scope = _normalize_scope(scope)
+    access = secrets.token_urlsafe(32)
+    _access_tokens[_token_hash(access)] = {
+        "client_id": client_id,
+        "scope": normalized_scope,
+        "resource": resource,
+        "issued_at": now,
+        "expires_at": now + TOKEN_TTL_SECONDS,
+        "revoked": False,
+    }
+    body: dict[str, Any] = {
+        "access_token": access,
+        "token_type": "bearer",
+        "expires_in": TOKEN_TTL_SECONDS,
+        "scope": normalized_scope,
+    }
+    if issue_refresh:
+        refresh = secrets.token_urlsafe(32)
+        _refresh_tokens[_token_hash(refresh)] = {
+            "client_id": client_id,
+            "scope": normalized_scope,
+            "resource": resource,
+            "issued_at": now,
+            "expires_at": now + TOKEN_TTL_SECONDS * 30,
+            "revoked": False,
+        }
+        body["refresh_token"] = refresh
+    return body
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -1184,18 +1365,55 @@ class Handler(BaseHTTPRequestHandler):
         if grant == "refresh_token":
             refresh = form.get("refresh_token", "")
             client_id = form.get("client_id", "")
+            refresh_hash = _token_hash(refresh)
             with _lock:
-                item = _refresh_tokens.get(refresh)
-                if not item or item["exp"] <= _now():
+                item = _refresh_tokens.get(refresh_hash)
+                if (
+                    not _valid_token_record(item)
+                    or item.get("revoked") is True
+                    or float(item.get("expires_at", 0)) <= _now()
+                ):
                     self._send(400, _json_bytes({"error": "invalid_grant"}), "application/json")
                     return
                 if client_id and item["client_id"] != client_id:
                     self._send(400, _json_bytes({"error": "invalid_grant"}), "application/json")
                     return
-                scope = item.get("scope", "mcp")
-                resolved_client = item["client_id"]
-                resource = item.get("resource", _resource)
-            self._issue_tokens(resolved_client, scope, resource)
+                scope = _normalize_scope(item.get("scope", "mcp"))
+                resolved_client = str(item["client_id"])
+                resource = str(item.get("resource") or "")
+            client = _resolve_client(resolved_client)
+            if client is None or "refresh_token" not in (client.get("grant_types") or []):
+                self._send(400, _json_bytes({"error": "invalid_client"}), "application/json")
+                return
+            try:
+                with _lock:
+                    current = _refresh_tokens.get(refresh_hash)
+                    if current != item or current.get("revoked") is True:
+                        raise ValueError("rotated refresh token")
+                    access_before = copy.deepcopy(_access_tokens)
+                    refresh_before = copy.deepcopy(_refresh_tokens)
+                    current["revoked"] = True
+                    body = _create_token_pair_locked(
+                        resolved_client,
+                        scope,
+                        resource,
+                        issue_refresh="offline_access" in scope.split(),
+                    )
+                    try:
+                        _save_tokens_locked()
+                    except Exception:
+                        _access_tokens.clear()
+                        _access_tokens.update(access_before)
+                        _refresh_tokens.clear()
+                        _refresh_tokens.update(refresh_before)
+                        raise
+            except ValueError:
+                self._send(400, _json_bytes({"error": "invalid_grant"}), "application/json")
+                return
+            except Exception:
+                self._send(503, _json_bytes({"error": "temporarily_unavailable"}), "application/json")
+                return
+            self._send(200, _json_bytes(body), "application/json")
             return
 
         self._send(400, _json_bytes({"error": "unsupported_grant_type"}), "application/json")
@@ -1203,35 +1421,60 @@ class Handler(BaseHTTPRequestHandler):
     def _handle_revoke(self, raw: bytes) -> None:
         form = self._parse_form(raw)
         token = form.get("token", "")
-        with _lock:
-            _access_tokens.pop(token, None)
-            _refresh_tokens.pop(token, None)
+        token_hash = _token_hash(token)
+        try:
+            with _lock:
+                access_before = copy.deepcopy(_access_tokens)
+                refresh_before = copy.deepcopy(_refresh_tokens)
+                changed = False
+                for store in (_access_tokens, _refresh_tokens):
+                    record = store.get(token_hash)
+                    if record and record.get("revoked") is not True:
+                        record["revoked"] = True
+                        changed = True
+                if changed:
+                    try:
+                        _save_tokens_locked()
+                    except Exception:
+                        _access_tokens.clear()
+                        _access_tokens.update(access_before)
+                        _refresh_tokens.clear()
+                        _refresh_tokens.update(refresh_before)
+                        raise
+        except Exception:
+            self._send(503, _json_bytes({"error": "temporarily_unavailable"}), "application/json")
+            return
         self._send(200, b"{}", "application/json")
 
     def _issue_tokens(self, client_id: str, scope: str, resource: str = "") -> None:
-        access = secrets.token_urlsafe(32)
-        refresh = secrets.token_urlsafe(32)
-        exp = _now() + TOKEN_TTL_SECONDS
-        with _lock:
-            _access_tokens[access] = {
-                "client_id": client_id,
-                "scope": scope,
-                "resource": resource,
-                "exp": exp,
-            }
-            _refresh_tokens[refresh] = {
-                "client_id": client_id,
-                "scope": scope,
-                "resource": resource,
-                "exp": _now() + TOKEN_TTL_SECONDS * 30,
-            }
-        body = {
-            "access_token": access,
-            "token_type": "bearer",
-            "expires_in": TOKEN_TTL_SECONDS,
-            "refresh_token": refresh,
-            "scope": scope or "mcp",
-        }
+        normalized_scope = _normalize_scope(scope)
+        client = _resolve_client(client_id)
+        issue_refresh = bool(
+            client
+            and "offline_access" in normalized_scope.split()
+            and "refresh_token" in (client.get("grant_types") or [])
+        )
+        try:
+            with _lock:
+                access_before = copy.deepcopy(_access_tokens)
+                refresh_before = copy.deepcopy(_refresh_tokens)
+                body = _create_token_pair_locked(
+                    client_id,
+                    normalized_scope,
+                    str(resource or ""),
+                    issue_refresh=issue_refresh,
+                )
+                try:
+                    _save_tokens_locked()
+                except Exception:
+                    _access_tokens.clear()
+                    _access_tokens.update(access_before)
+                    _refresh_tokens.clear()
+                    _refresh_tokens.update(refresh_before)
+                    raise
+        except Exception:
+            self._send(503, _json_bytes({"error": "temporarily_unavailable"}), "application/json")
+            return
         self._send(200, _json_bytes(body), "application/json")
 
     def _require_bearer(self) -> bool:
@@ -1239,10 +1482,19 @@ class Handler(BaseHTTPRequestHandler):
         if not auth.startswith("Bearer "):
             return False
         token = auth[7:].strip()
+        token_hash = _token_hash(token)
         with _lock:
-            item = _access_tokens.get(token)
-            if not item or item["exp"] <= _now():
+            item = _access_tokens.get(token_hash)
+            if (
+                not _valid_token_record(item)
+                or item.get("revoked") is True
+                or float(item.get("expires_at", 0)) <= _now()
+            ):
                 return False
+            resource = str(item.get("resource") or "")
+        expected_resource = f"{_public_base(self)}/mcp"
+        if resource and resource.rstrip("/") != expected_resource.rstrip("/"):
+            return False
         return True
 
     def _handle_mcp(self, method: str, raw: bytes = b"") -> None:
@@ -1281,6 +1533,7 @@ def main() -> None:
     from worker import start_background_services
 
     _load_clients()
+    _load_tokens()
     _load_test_frame_b64()
     JOBS_DIR.mkdir(parents=True, exist_ok=True)
     start_background_services()
