@@ -4,7 +4,7 @@ Dockerized remote MCP service (OAuth + streamable HTTP at `/mcp`) for YouTube ca
 
 **Version:** `1.0.0-rc1` (rollback tag: `video-reader-v0.3.0-known-good`)
 
-## MCP tools (9)
+## MCP tools (10)
 
 | Tool | Purpose |
 |------|---------|
@@ -17,21 +17,31 @@ Dockerized remote MCP service (OAuth + streamable HTTP at `/mcp`) for YouTube ca
 | `video_reader_get_frames_near_timestamp` | On-demand frames around a timestamp |
 | `video_reader_get_job_status` | Job state / progress / storage |
 | `video_reader_cleanup_job` | Idempotent temp cleanup |
+| `video_reader_get_evidence_manifest` | Compact/full evidence index (no images / no full transcript text) |
 
 ## Recommended ChatGPT orchestration
 
 1. `video_reader_probe_url`
 2. `video_reader_prepare_transcript`
-3. `video_reader_get_transcript_chunk` for each chunk
-4. `video_reader_prepare_frames` (reuse `job_id` when possible)
-5. `video_reader_get_job_status` until frames ready (if processing)
-6. `video_reader_get_frame_batch` for each batch
-7. `video_reader_get_frames_near_timestamp` for visual gaps
-8. Retrieve Jeff’s current setup from **Calen MemPalace** before setup-specific advice
-9. Final report
-10. `video_reader_cleanup_job`
+3. `video_reader_prepare_frames` (reuse `job_id` when possible)
+4. Poll `video_reader_get_job_status` until frames ready (if processing)
+5. **`video_reader_get_evidence_manifest`** (`detail_level=compact`) — plan retrieval from the index
+6. `video_reader_get_transcript_chunk` only for needed chunk ranges
+7. `video_reader_get_frame_batch` only for needed / key-moment batches
+8. `video_reader_get_frames_near_timestamp` for visual gaps
+9. Retrieve Jeff’s current setup from **Calen MemPalace** before setup-specific advice
+10. Final report (keep short analyses under ~1000 words)
+11. `video_reader_cleanup_job`
 
 Do **not** hardcode Home Assistant / Proxmox inventory into Video Reader — fetch live context from MemPalace.
+
+## Build Week demo
+
+Branch `build-week-codex-submission` adds the tenth tool so agents can inspect a job’s evidence map before pulling heavy content. Use a short public captioned YouTube video, prepare transcript + frames, call `video_reader_get_evidence_manifest`, then retrieve only the chunks/batches required for a concise answer.
+
+### Short-analysis prompt (under 1000 words)
+
+> Probe and prepare transcript + frames for this YouTube URL. Call `video_reader_get_evidence_manifest` (compact). Using only the index, fetch at most the transcript chunks and frame batches needed. Summarize what the video shows and any actionable setup notes in under 1000 words. Query Calen MemPalace before claiming anything about my lab. Cleanup the job when done.
 
 ## Limits
 
@@ -56,4 +66,4 @@ PYTHONPATH=app GATEWAY_PIN=dev python3 -m unittest discover -s tests -v
 docker compose up -d --build
 ```
 
-See `docs/CHATGPT_SETUP.md` and `VIDEO_READER_CONNECTION.txt`.
+See `docs/CHATGPT_SETUP.md`, `docs/BUILD_WEEK_CODEX_CHANGES.md`, and `VIDEO_READER_CONNECTION.txt`.

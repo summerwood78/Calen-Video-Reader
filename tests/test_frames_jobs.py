@@ -44,7 +44,7 @@ from server import _mcp_tools_list  # noqa: E402
 
 
 class SchemaTests(unittest.TestCase):
-    def test_nine_tools(self):
+    def test_ten_tools(self):
         names = [t["name"] for t in _mcp_tools_list()]
         expected = [
             "video_reader_test_image",
@@ -56,6 +56,7 @@ class SchemaTests(unittest.TestCase):
             "video_reader_get_frames_near_timestamp",
             "video_reader_get_job_status",
             "video_reader_cleanup_job",
+            "video_reader_get_evidence_manifest",
         ]
         self.assertEqual(names, expected)
 

@@ -1,0 +1,50 @@
+{
+  "job_id": "synthjob01abc",
+  "kind": "combined",
+  "state": "completed",
+  "current_stage": "completed",
+  "completed_stages": [
+    "transcript_ready",
+    "extracting_frames",
+    "frames_ready",
+    "completed"
+  ],
+  "title": "Synthetic Demo Video",
+  "channel": "Calen Test Channel",
+  "video_id": "synthvid001",
+  "video_url": "https://www.youtube.com/watch?v=synthvid001",
+  "duration_seconds": 120,
+  "language": "en",
+  "caption_source": "manual",
+  "transcript_available": true,
+  "transcript_chunk_count": 2,
+  "chunk_count": 2,
+  "segment_count": 6,
+  "transcript_char_count": 240,
+  "frames_available": true,
+  "frame_count": 5,
+  "frame_batch_count": 2,
+  "frame_mode": "combined",
+  "duplicates_removed": 2,
+  "created_ts": 1700000000.0,
+  "updated_ts": 1700000100.0,
+  "expires_ts": 4102444800.0,
+  "progress_percent": 100,
+  "bytes_used": 4096,
+  "chunks": [
+    {
+      "chunk_number": 1,
+      "start": 0.0,
+      "end": 45.0,
+      "char_count": 120,
+      "segment_count": 3
+    },
+    {
+      "chunk_number": 2,
+      "start": 45.0,
+      "end": 120.0,
+      "char_count": 120,
+      "segment_count": 3
+    }
+  ]
+}

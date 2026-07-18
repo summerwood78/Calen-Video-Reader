@@ -1,0 +1,27 @@
+[
+  {
+    "batch_number": 1,
+    "start": 5.0,
+    "end": 48.0,
+    "start_ts": "0:05",
+    "end_ts": "0:48",
+    "frame_indices": [
+      1,
+      2,
+      3
+    ],
+    "frame_count": 3
+  },
+  {
+    "batch_number": 2,
+    "start": 75.0,
+    "end": 100.0,
+    "start_ts": "1:15",
+    "end_ts": "1:40",
+    "frame_indices": [
+      4,
+      5
+    ],
+    "frame_count": 2
+  }
+]

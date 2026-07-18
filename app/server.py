@@ -360,6 +360,27 @@ def _mcp_tools_list() -> list[dict[str, Any]]:
                 "required": ["job_id"],
             },
         },
+        {
+            "name": "video_reader_get_evidence_manifest",
+            "description": (
+                "Return a compact or full evidence index for a job (titles, caption info, "
+                "transcript chunk time ranges, selected frame timestamps/reasons/batches, "
+                "key moments, recommended retrieval order). Reads local job metadata only — "
+                "no download, ffmpeg, or yt-dlp. Does not return images or full transcript text."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "job_id": {"type": "string"},
+                    "detail_level": {
+                        "type": "string",
+                        "enum": ["compact", "full"],
+                        "default": "compact",
+                    },
+                },
+                "required": ["job_id"],
+            },
+        },
     ]
 
 
@@ -488,6 +509,20 @@ def _mcp_tools_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             }
         except Exception as exc:  # noqa: BLE001
             return _tool_error(name, exc)
+
+    if name == "video_reader_get_evidence_manifest":
+        from manifest import get_evidence_manifest
+
+        try:
+            detail = str(arguments.get("detail_level") or "compact").strip() or "compact"
+            content = get_evidence_manifest(
+                JOBS_DIR,
+                str(arguments.get("job_id") or "").strip(),
+                detail,
+            )
+            return {"content": content, "isError": False}
+        except Exception as exc:  # noqa: BLE001
+            return _tool_error("video_reader_get_evidence_manifest", exc)
 
     raise ValueError(f"unknown tool: {name}")
 

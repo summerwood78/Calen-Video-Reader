@@ -1,0 +1,20 @@
+{
+  "chunk_number": 1,
+  "start": 0.0,
+  "end": 45.0,
+  "start_ts": "0:00",
+  "end_ts": "0:45",
+  "text": "PLACEHOLDER_FULL_TRANSCRIPT_BODY_SHOULD_NOT_APPEAR_IN_MANIFEST_OUTPUT. Please click here to open the dashboard.",
+  "segments": [
+    {
+      "start": 0.0,
+      "end": 10.0,
+      "text": "PLACEHOLDER_FULL_TRANSCRIPT_BODY_SHOULD_NOT_APPEAR_IN_MANIFEST_OUTPUT."
+    },
+    {
+      "start": 10.0,
+      "end": 25.0,
+      "text": "Please click here to open the dashboard."
+    }
+  ]
+}

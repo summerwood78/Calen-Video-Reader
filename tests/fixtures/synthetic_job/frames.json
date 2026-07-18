@@ -1,0 +1,57 @@
+[
+  {
+    "index": 1,
+    "timestamp": 5.0,
+    "timestamp_readable": "0:05",
+    "reason": "interval coverage",
+    "source_method": "interval",
+    "filename": "frame_0001.jpg",
+    "mime_type": "image/jpeg",
+    "on_demand": false,
+    "phash": "aaaabbbb"
+  },
+  {
+    "index": 2,
+    "timestamp": 22.0,
+    "timestamp_readable": "0:22",
+    "reason": "phrase: click here",
+    "source_method": "transcript_phrase",
+    "filename": "frame_0002.jpg",
+    "mime_type": "image/jpeg",
+    "on_demand": false,
+    "phash": "ccccdddd"
+  },
+  {
+    "index": 3,
+    "timestamp": 48.0,
+    "timestamp_readable": "0:48",
+    "reason": "scene change",
+    "source_method": "scene_change",
+    "filename": "frame_0003.jpg",
+    "mime_type": "image/jpeg",
+    "on_demand": false,
+    "phash": "eeeeffff"
+  },
+  {
+    "index": 4,
+    "timestamp": 75.0,
+    "timestamp_readable": "1:15",
+    "reason": "interval coverage",
+    "source_method": "interval",
+    "filename": "frame_0004.jpg",
+    "mime_type": "image/jpeg",
+    "on_demand": false,
+    "phash": "11112222"
+  },
+  {
+    "index": 5,
+    "timestamp": 100.0,
+    "timestamp_readable": "1:40",
+    "reason": "phrase: settings menu",
+    "source_method": "transcript_phrase",
+    "filename": "frame_0005.jpg",
+    "mime_type": "image/jpeg",
+    "on_demand": false,
+    "phash": "33334444"
+  }
+]

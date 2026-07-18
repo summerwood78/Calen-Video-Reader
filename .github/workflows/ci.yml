@@ -1,0 +1,43 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+        continue-on-error: true
+
+      - name: Unit tests
+        env:
+          PYTHONPATH: app
+          GATEWAY_PIN: ci
+          STATE_DIR: /tmp/cvr-ci
+        run: python -m unittest discover -s tests -v
+
+      - name: Schema validation (10 tools)
+        env:
+          PYTHONPATH: app
+          GATEWAY_PIN: ci
+          STATE_DIR: /tmp/cvr-ci
+        run: |
+          python -c "from server import _mcp_tools_list; t=_mcp_tools_list(); assert len(t)==10; assert t[-1]['name']=='video_reader_get_evidence_manifest'; print('SCHEMA_OK', len(t))"
+
+      - name: Docker image build (no compose up)
+        run: docker build -t calen-video-reader:ci .
